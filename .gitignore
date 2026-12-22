@@ -1,0 +1,5 @@
+build/
+.DS_Store
+*.class
+.idea/
+.vscode/

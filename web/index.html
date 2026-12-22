@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DryRunner</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">▸</span>DryRunner<span class="pill">Java</span></div>
+    <label class="sample-picker">Sample
+      <select id="sample"></select>
+    </label>
+    <div class="spacer"></div>
+    <span id="status" class="status"></span>
+    <button id="run" class="btn primary" title="Execute (⌘/Ctrl + Enter)">▶ Execute <kbd>⌘↵</kbd></button>
+  </header>
+
+  <main class="layout">
+    <section class="left">
+      <div class="panel editor-panel">
+        <div class="panel-title">Solution.java <span id="stale" class="stale hidden">edited — Execute again to refresh</span></div>
+        <div id="editor" class="editor"></div>
+      </div>
+      <div class="panel input-panel">
+        <div class="panel-title">Input <span class="hint">nums = [2,7,11,15], target = 9 &nbsp;·&nbsp; or one value per line</span></div>
+        <textarea id="input" spellcheck="false" autocomplete="off"></textarea>
+      </div>
+    </section>
+
+    <section class="right">
+      <div class="panel viz-panel">
+        <div class="panel-title"><span id="stepTitle">Visualization</span></div>
+        <div id="viz" class="viz">
+          <div class="empty">Press <b>Execute</b> to dry-run your code step by step.</div>
+        </div>
+      </div>
+      <div class="bottom-row">
+        <div class="panel">
+          <div class="panel-title">Call stack</div>
+          <div id="stack" class="stack"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title">Console</div>
+          <pre id="console" class="console"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="transport">
+    <button id="first" class="tbtn" title="First step (Home)">⏮</button>
+    <button id="prev" class="tbtn" title="Previous step (←)">‹</button>
+    <button id="play" class="tbtn play" title="Play / pause (Space)">▶</button>
+    <button id="next" class="tbtn" title="Next step (→)">›</button>
+    <button id="last" class="tbtn" title="Last step (End)">⏭</button>
+    <input id="scrub" type="range" min="0" max="0" value="0" disabled>
+    <span id="stepCount" class="step-count">0 / 0</span>
+    <select id="speed" title="Playback speed">
+      <option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option>
+      <option value="2">2×</option>
+      <option value="4">4×</option>
+    </select>
+  </footer>
+
+  <script src="samples.js"></script>
+  <script src="editor.js"></script>
+  <script src="viz.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
