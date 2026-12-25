@@ -79,6 +79,31 @@ class Solution {
 `,
   },
   {
+    name: "Middle of the Linked List (slow/fast)",
+    input: "head = [1,2,3,4,5,6]",
+    code: `/**
+ * Definition for singly-linked list.
+ * public class ListNode {
+ *     int val;
+ *     ListNode next;
+ *     ListNode() {}
+ *     ListNode(int val) { this.val = val; }
+ *     ListNode(int val, ListNode next) { this.val = val; this.next = next; }
+ * }
+ */
+class Solution {
+    public ListNode middleNode(ListNode head) {
+        ListNode slow = head, fast = head;
+        while (fast != null && fast.next != null) {
+            slow = slow.next;
+            fast = fast.next.next;
+        }
+        return slow;
+    }
+}
+`,
+  },
+  {
     name: "Max Depth of Binary Tree (recursion)",
     input: "root = [3,9,20,null,null,15,7]",
     code: `/**
