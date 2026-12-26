@@ -6,6 +6,14 @@
     "start", "end", "slow", "fast", "idx", "index", "ptr", "cur", "curr", "pos", "top", "head", "tail", "front",
     "rear", "row", "col", "read", "write", "first", "last", "prev", "next", "begin", "x", "y"]);
   const POINTER_SUFFIX = /(idx|index|ptr|pos|left|right|start|end|lo|hi|mid)$/i;
+  // a node's value field: `val` in LeetCode classes, but user classes may call it value/data/key/...
+  const VAL_NAMES = ["val", "value", "data", "key", "v", "x", "num", "item"];
+  function nval(f) {
+    if (!f) return undefined;
+    for (const n of VAL_NAMES) if (n in f) return f[n];
+    return Object.values(f).find((x) => x && x.k === "p");
+  }
+  const isTreeFields = (f) => "left" in f || "right" in f;
   const SIZE_NAMES = new Set(["n", "m"]);
   const INTISH = new Set(["int", "long", "short", "byte", "Integer", "Long", "Short", "Byte"]);
 
@@ -44,6 +52,7 @@
         }
         if (o.kind === "object") {
           const f = o.fields || {};
+          if (isTreeFields(f)) return `${o.type}(${nval(f) ? fmt(nval(f), heap, 3) : "…"})`;
           if ("next" in f) {
             const vals = [];
             let cur = v, seen = new Set();
@@ -51,12 +60,11 @@
               seen.add(cur.id);
               const n = heap[cur.id];
               if (!n) break;
-              vals.push(n.fields.val ? fmt(n.fields.val, heap, 3) : "•");
+              vals.push(nval(n.fields) ? fmt(nval(n.fields), heap, 3) : "•");
               cur = n.fields.next;
             }
             return vals.join("→") + (cur && cur.k === "r" ? "→…" : "");
           }
-          if ("left" in f || "right" in f) return `${o.type}(${f.val ? fmt(f.val, heap, 3) : "…"})`;
           if (o.opaque || depth > 1) return o.type;
           const parts = Object.entries(f).slice(0, 4).map(([k, x]) => `${k}=${fmt(x, heap, depth + 1)}`);
           return `${o.type}{${parts.join(", ")}}`;
@@ -83,8 +91,8 @@
     if (o.kind === "set") return "set";
     if (o.kind === "object") {
       const f = o.fields || {};
+      if (isTreeFields(f)) return "tree";
       if ("next" in f) return "linked";
-      if ("left" in f || "right" in f) return "tree";
       return "object";
     }
     return "missing";
@@ -266,16 +274,16 @@
         if (drawn.has(id)) { joined = id; break; }
         drawn.add(id);
         const n = heap[id], pn = prevHeap[id];
-        const val = n.fields.val !== undefined ? fmt(n.fields.val, heap) : n.type;
-        const changed = pn && (fmtShallow(pn.fields.next) !== fmtShallow(n.fields.next) || fmtShallow(pn.fields.val) !== fmtShallow(n.fields.val));
+        const val = nval(n.fields) !== undefined ? fmt(nval(n.fields), heap) : n.type;
+        const changed = pn && (fmtShallow(pn.fields.next) !== fmtShallow(n.fields.next) || fmtShallow(nval(pn.fields)) !== fmtShallow(nval(n.fields)));
         const names = labels.get(id) || [];
         row += `<div class="lnode-col">
           <div class="ptrs top">${names.map((nm) => `<span class="ptr" style="--c:${colorFor(nm)}">${esc(nm)} ▼</span>`).join("")}</div>
           <div class="lnode ${changed ? "chg" : ""} ${names.length ? "hit" : ""}">${esc(val)}</div>
         </div><div class="arrow">→</div>`;
       }
-      if (joined) row += `<div class="lnull join">joins ${esc(fmt(heap[joined].fields.val, heap))}</div>`;
-      else if (ch.cycleTo) row += `<div class="lnull cycle">↺ back to ${esc(fmt(heap[ch.cycleTo].fields.val, heap))}</div>`;
+      if (joined) row += `<div class="lnull join">joins ${esc(fmt(nval(heap[joined].fields), heap))}</div>`;
+      else if (ch.cycleTo) row += `<div class="lnull cycle">↺ back to ${esc(fmt(nval(heap[ch.cycleTo].fields), heap))}</div>`;
       else if (ch.cutoff) row += `<div class="lnull">…</div>`;
       else row += `<div class="lnull">null</div>`;
       html += `<div class="lchain">${row}</div>`;
@@ -342,9 +350,9 @@
           edges += `<line x1="${cx}" y1="${cy}" x2="${kx}" y2="${ky}" />`;
         }
         const n = heap[id], pn = prevHeap[id];
-        const changed = pn && ["left", "right", "val"].some((f) => fmtShallow(pn.fields[f]) !== fmtShallow(n.fields[f]));
+        const changed = pn && (["left", "right"].some((f) => fmtShallow(pn.fields[f]) !== fmtShallow(n.fields[f])) || fmtShallow(nval(pn.fields)) !== fmtShallow(nval(n.fields)));
         const names = labels.get(id) || [];
-        const val = n.fields.val !== undefined ? fmt(n.fields.val, heap) : "•";
+        const val = nval(n.fields) !== undefined ? fmt(nval(n.fields), heap) : "•";
         nodes += `<g class="tnode ${changed ? "chg" : ""} ${names.length ? "hit" : ""}">
           <circle cx="${cx}" cy="${cy}" r="${R}" style="${names.length ? `stroke:${colorFor(names[0])}` : ""}"/>
           <text x="${cx}" y="${cy + 4}">${esc(val)}</text>

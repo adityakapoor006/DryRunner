@@ -7,6 +7,10 @@ import java.util.regex.*;
  * Turns a LeetCode-style Solution class + an input string into compilable files:
  * Solution.java (user code, same line numbers), DryRunMain.java (builds inputs, calls the method)
  * and DryRun.java (output capture + helpers). Optionally ListNode.java / TreeNode.java.
+ *
+ * Inputs for the user's own classes: a class with a `next` field of its own type is built from
+ * [1,2,3] as a chain, one with `left`/`right` from level-order [1,null,2] as a tree. Any value
+ * starting with `new` is passed through as Java, e.g. `p = new Pair(1, 2)`.
  */
 final class Harness {
     /** Prepended on line 1 of Solution.java so user line numbers stay identical. */
@@ -26,7 +30,14 @@ final class Harness {
         String signature;
         String resultLabel;
         boolean providedListNode, providedTreeNode;
+        /** Shapes of the user's own node-like classes, by simple name. */
+        final Map<String, Shape> shapes = new LinkedHashMap<>();
+        /** User classes declared inside Solution: DryRunMain must write them as Solution.X. */
+        final Set<String> nested = new HashSet<>();
     }
+
+    /** kind is "list" (via `next`, optional `prev`) or "tree" (via `left`/`right`). */
+    record Shape(String kind, String valField, String valType, String prevField) {}
 
     static final class HarnessException extends Exception {
         HarnessException(String m) { super(m); }
@@ -52,6 +63,7 @@ final class Harness {
         }
         int open = clean.indexOf('{', sm.end());
         if (open < 0) throw new HarnessException("`class Solution` has no body.");
+        analyzeClasses(clean, b, open, matchBrace(clean, open));
 
         // ---- find the entry method: first public method declared directly in Solution ----
         Pattern mp = Pattern.compile(
@@ -154,13 +166,14 @@ final class Harness {
         StringBuilder callArgs = new StringBuilder();
         for (int i = 0; i < params.size(); i++) {
             String type = params.get(i)[0], name = params.get(i)[1];
+            String qt = qualify(type, b.nested);
             String expr;
             try {
-                expr = expr(args[i], type);
+                expr = expr(args[i], qt, b);
             } catch (HarnessException e) {
                 throw new HarnessException("Input `" + name + "` (" + type + "): " + e.getMessage());
             }
-            int ln = add.apply("      " + type + " " + name + " = " + expr + ";");
+            int ln = add.apply("      " + qt + " " + name + " = " + expr + ";");
             b.lineToParam.put(ln, name);
             if (i > 0) callArgs.append(", ");
             callArgs.append(name);
@@ -188,7 +201,7 @@ final class Harness {
 
         b.files.put("Solution.java", IMPORTS + code);
         b.files.put("DryRunMain.java", m.toString());
-        b.files.put("DryRun.java", helperSource(b.userClasses, usesList, usesTree));
+        b.files.put("DryRun.java", helperSource(b));
         return b;
     }
 
@@ -225,11 +238,12 @@ final class Harness {
 
     // ------------------------------------------------------------------ input values -> Java expressions
 
-    /** A parsed input value: n=number, s=string, b=boolean, z=null, a=array. */
+    /** A parsed input value: n=number, s=string, b=boolean, z=null, a=array, j=raw Java (`new ...`). */
     record V(char kind, String text, List<V> items) {}
 
-    static String expr(V v, String type) throws HarnessException {
-        if (type.endsWith("[]")) return "new " + type + " " + arrInit(v, type);
+    static String expr(V v, String type, Built b) throws HarnessException {
+        if (v.kind == 'j') return v.text;
+        if (type.endsWith("[]")) return "new " + type + " " + arrInit(v, type, b);
         Matcher lm = Pattern.compile("^(List|ArrayList|LinkedList|Collection|Iterable|Set|HashSet)<(.+)>$").matcher(type);
         if (lm.matches()) {
             String raw = lm.group(1), elem = lm.group(2);
@@ -242,32 +256,159 @@ final class Harness {
             };
             if (v.items.isEmpty()) return "new " + impl + "<" + elem + ">()";
             StringJoiner j = new StringJoiner(", ");
-            for (V x : v.items) j.add(expr(x, elem));
+            for (V x : v.items) j.add(expr(x, elem, b));
             return "new " + impl + "<" + elem + ">(Arrays.<" + elem + ">asList(" + j + "))";
         }
-        if (type.equals("ListNode")) {
+        String simple = type.startsWith("Solution.") ? type.substring(9) : type;
+        Shape sh = b.shapes.get(simple);
+        if (sh != null) return shapeExpr(v, type, sh);
+        if (type.equals("ListNode") && b.providedListNode) {
             if (v.kind == 'z') return "null";
             if (v.kind != 'a') throw new HarnessException("expected a list like [1,2,3]");
             StringJoiner j = new StringJoiner(",");
             for (V x : v.items) j.add(scalar(x, "int"));
             return "DryRun.list(new int[] {" + j + "})";
         }
-        if (type.equals("TreeNode")) {
+        if (type.equals("TreeNode") && b.providedTreeNode) {
             if (v.kind == 'z') return "null";
             if (v.kind != 'a') throw new HarnessException("expected level-order like [3,9,20,null,null,15,7]");
             StringJoiner j = new StringJoiner(",");
             for (V x : v.items) j.add(scalar(x, "Integer"));
             return "DryRun.tree(new Integer[] {" + j + "})";
         }
+        if (b.userClasses.contains(simple)) {
+            if (v.kind == 'z') return "null";
+            throw new HarnessException("`" + simple + "` has no `next` or `left`/`right` field of its own type, so it can't be "
+                    + "built from " + show(v) + ". Write it as Java instead, e.g. `new " + simple + "(...)`");
+        }
         return scalar(v, type);
     }
 
-    static String arrInit(V v, String type) throws HarnessException {
+    /** A list- or tree-shaped user class, built by DryRun through reflection. */
+    static String shapeExpr(V v, String type, Shape sh) throws HarnessException {
+        if (v.kind == 'z') return "null";
+        boolean tree = sh.kind.equals("tree");
+        if (v.kind != 'a') throw new HarnessException(tree ? "expected level-order like [3,9,20,null,null,15,7]" : "expected a list like [1,2,3]");
+        StringJoiner j = new StringJoiner(", ");
+        // a tree's nulls mean "no child"; a chain's values must fit the field
+        for (V x : v.items) j.add(scalar(x, tree ? boxed(sh.valType) : sh.valType));
+        String vals = "new Object[] {" + j + "}";
+        if (tree) return "DryRun.buildTree(" + type + ".class, " + strLit(sh.valField) + ", " + vals + ")";
+        return "DryRun.buildList(" + type + ".class, " + strLit(sh.valField) + ", "
+                + (sh.prevField == null ? "null" : strLit(sh.prevField)) + ", " + vals + ")";
+    }
+
+    static String boxed(String t) {
+        return switch (t) {
+            case "int" -> "Integer";
+            case "char" -> "Character";
+            case "long", "short", "byte", "double", "float", "boolean" -> Character.toUpperCase(t.charAt(0)) + t.substring(1);
+            default -> t;
+        };
+    }
+
+    static String qualify(String type, Set<String> nested) {
+        for (String n : nested) type = type.replaceAll("(?<![\\w$.])" + Pattern.quote(n) + "(?![\\w$])", "Solution." + n);
+        return type;
+    }
+
+    static String arrInit(V v, String type, Built b) throws HarnessException {
         if (v.kind != 'a') throw new HarnessException("expected an array like [1,2,3]");
         String elem = type.substring(0, type.length() - 2);
         StringJoiner j = new StringJoiner(", ", "{", "}");
-        for (V x : v.items) j.add(elem.endsWith("[]") ? arrInit(x, elem) : expr(x, elem));
+        for (V x : v.items) j.add(elem.endsWith("[]") && x.kind != 'j' ? arrInit(x, elem, b) : expr(x, elem, b));
         return j.toString();
+    }
+
+    // ------------------------------------------------------------------ the user's own classes
+
+    static final Set<String> VALUE_TYPES = Set.of("int", "Integer", "long", "Long", "short", "Short", "byte", "Byte",
+            "double", "Double", "float", "Float", "char", "Character", "boolean", "Boolean", "String");
+    static final List<String> VALUE_NAMES = List.of("val", "value", "data", "key", "v", "x", "num", "item");
+
+    /** Finds each user class's fields, works out list/tree shapes, and notes classes nested in Solution. */
+    static void analyzeClasses(String clean, Built b, int solOpen, int solClose) {
+        Matcher cm = Pattern.compile("\\bclass\\s+([A-Za-z_$][\\w$]*)").matcher(clean);
+        while (cm.find()) {
+            String name = cm.group(1);
+            if (name.equals("Solution")) continue;
+            int bo = clean.indexOf('{', cm.end());
+            if (bo < 0) continue;
+            int bc = matchBrace(clean, bo);
+            if (cm.start() > solOpen && cm.start() < solClose) b.nested.add(name);
+            Map<String, String> fields = fields(clean, bo, bc);
+            boolean tree = name.equals(fields.get("left")) && name.equals(fields.get("right"));
+            boolean list = name.equals(fields.get("next"));
+            if (!tree && !list) continue;
+            String valField = null;
+            for (String n : VALUE_NAMES) if (fields.containsKey(n) && VALUE_TYPES.contains(fields.get(n))) { valField = n; break; }
+            if (valField == null) {
+                for (Map.Entry<String, String> e : fields.entrySet()) if (VALUE_TYPES.contains(e.getValue())) { valField = e.getKey(); break; }
+            }
+            if (valField == null) continue;
+            String prev = null;
+            if (!tree) for (String n : List.of("prev", "previous")) if (name.equals(fields.get(n))) { prev = n; break; }
+            b.shapes.put(name, new Shape(tree ? "tree" : "list", valField, fields.get(valField), prev));
+        }
+    }
+
+    /** Instance fields declared directly in a class body: name -> type, in order. */
+    static Map<String, String> fields(String clean, int bodyOpen, int bodyClose) {
+        Map<String, String> out = new LinkedHashMap<>();
+        StringBuilder seg = new StringBuilder();
+        int d = 0;
+        for (int k = bodyOpen + 1; k < bodyClose; k++) {
+            char ch = clean.charAt(k);
+            if (ch == '{') { if (d == 0) seg.setLength(0); d++; continue; }
+            if (ch == '}') { d--; if (d == 0) seg.setLength(0); continue; }
+            if (d > 0) continue;
+            if (ch == ';') { field(seg.toString(), out); seg.setLength(0); }
+            else seg.append(ch);
+        }
+        return out;
+    }
+
+    static void field(String seg, Map<String, String> out) {
+        String s = seg.replaceAll("@[\\w.]+(\\([^)]*\\))?", " ").trim();
+        if (s.isEmpty() || Pattern.compile("\\bstatic\\b").matcher(s).find()) return;
+        int eq = s.indexOf('=');
+        int paren = s.indexOf('(');
+        if (paren >= 0 && (eq < 0 || paren < eq)) return; // a method declaration, not a field
+        s = s.replaceAll("\\b(public|private|protected|final|transient|volatile)\\b", " ").trim();
+        List<String> pieces = new ArrayList<>();
+        int depth = 0, st = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '<' || c == '(' || c == '[') depth++;
+            else if (c == '>' || c == ')' || c == ']') depth--;
+            else if (c == ',' && depth == 0) { pieces.add(s.substring(st, i)); st = i + 1; }
+        }
+        pieces.add(s.substring(st));
+        String type = null;
+        for (int i = 0; i < pieces.size(); i++) {
+            String p = pieces.get(i);
+            int e = p.indexOf('=');
+            if (e >= 0) p = p.substring(0, e);
+            p = p.trim();
+            if (i == 0) {
+                Matcher m = Pattern.compile("^(.+?)\\s*\\b([A-Za-z_$][\\w$]*)$").matcher(p);
+                if (!m.matches()) return;
+                type = m.group(1).replaceAll("\\s+", "");
+                p = m.group(2);
+            }
+            if (type == null || !p.matches("[A-Za-z_$][\\w$]*")) return;
+            out.put(p, type);
+        }
+    }
+
+    static int matchBrace(String clean, int open) {
+        int d = 0;
+        for (int k = open; k < clean.length(); k++) {
+            char c = clean.charAt(k);
+            if (c == '{') d++;
+            else if (c == '}' && --d == 0) return k;
+        }
+        return clean.length();
     }
 
     static String scalar(V v, String type) throws HarnessException {
@@ -309,7 +450,8 @@ final class Harness {
                 if (type.equals("Object") && (v.kind == 'n' || v.kind == 'b')) return v.text;
                 throw new HarnessException("expected a string like \"abc\", got " + show(v));
             }
-            default -> throw new HarnessException("parameter type `" + type + "` isn't supported yet");
+            default -> throw new HarnessException("parameter type `" + type + "` isn't supported yet. "
+                    + "You can write the value as Java, e.g. `new " + type.replaceAll("<.*", "") + "(...)`");
         }
     }
 
@@ -398,6 +540,7 @@ final class Harness {
                 }
                 return new V('s', sb.toString(), null);
             }
+            if (s.startsWith("new", i) && i + 3 < s.length() && Character.isWhitespace(s.charAt(i + 3))) return javaExpr();
             if (s.startsWith("true", i)) { i += 4; return new V('b', "true", null); }
             if (s.startsWith("false", i)) { i += 5; return new V('b', "false", null); }
             if (s.startsWith("null", i)) { i += 4; return new V('z', "null", null); }
@@ -406,13 +549,38 @@ final class Harness {
             if (st == i) throw err("unexpected '" + c + "'");
             return new V('n', s.substring(st, i), null);
         }
+
+        /** `new ...` up to the next top-level `,`, closing bracket or line break. */
+        V javaExpr() throws HarnessException {
+            int st = i, depth = 0;
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if (c == '"' || c == '\'') {
+                    char q = c;
+                    i++;
+                    while (i < s.length() && s.charAt(i) != q) { if (s.charAt(i) == '\\') i++; i++; }
+                    if (i >= s.length()) throw err("unterminated string");
+                } else if (c == '(' || c == '[' || c == '{') depth++;
+                else if (c == ')' || c == ']' || c == '}') {
+                    if (depth == 0) break;
+                    depth--;
+                } else if (depth == 0 && (c == ',' || c == '\n')) break;
+                i++;
+            }
+            if (depth != 0) throw err("unbalanced brackets in `" + s.substring(st, i).trim() + "`");
+            return new V('j', s.substring(st, i).trim(), null);
+        }
     }
 
     // ------------------------------------------------------------------ helper class source
 
-    static String helperSource(Set<String> userClasses, boolean list, boolean tree) {
+    static String helperSource(Built b) {
+        boolean list = b.providedListNode, tree = b.providedTreeNode;
         StringJoiner users = new StringJoiner(", ");
-        for (String u : userClasses) users.add(strLit(u));
+        for (String u : b.userClasses) users.add(strLit(u));
+        StringJoiner shapes = new StringJoiner(", ");
+        for (Map.Entry<String, Shape> e : b.shapes.entrySet())
+            shapes.add("{" + strLit(e.getKey()) + ", " + strLit(e.getValue().kind()) + ", " + strLit(e.getValue().valField()) + "}");
         StringBuilder sb = new StringBuilder();
         sb.append("""
                 import java.util.*;
@@ -420,6 +588,7 @@ final class Harness {
                   public static final java.io.ByteArrayOutputStream OUT = new java.io.ByteArrayOutputStream();
                 """);
         sb.append("  static final String[] USER = {").append(users).append("};\n");
+        sb.append("  static final String[][] SHAPES = {").append(shapes).append("};\n");
         sb.append("""
                   public static void finish(java.io.PrintStream real, String result, Throwable t) {
                     System.out.flush();
@@ -489,7 +658,160 @@ final class Harness {
                     }
                 """);
         sb.append("""
+                    String[] sh = shapeOf(o.getClass());
+                    if (sh != null) {
+                      try { return sh[1].equals("tree") ? treeStr(o, sh[2]) : listStr(o, sh[2]); }
+                      catch (ReflectiveOperationException e) { /* fall through */ }
+                    }
+                    if (isUser(o.getClass())) return objStr(o);
                     return String.valueOf(o);
+                  }
+                  static boolean isUser(Class<?> c) {
+                    for (String u : USER) if (u.equals(c.getSimpleName())) return true;
+                    return false;
+                  }
+                  static String[] shapeOf(Class<?> c) {
+                    for (String[] s : SHAPES) if (s[0].equals(c.getSimpleName())) return s;
+                    return null;
+                  }
+                  static java.lang.reflect.Field field(Class<?> c, String name) throws ReflectiveOperationException {
+                    java.lang.reflect.Field f = c.getDeclaredField(name);
+                    f.setAccessible(true);
+                    return f;
+                  }
+                  static String listStr(Object o, String valF) throws ReflectiveOperationException {
+                    java.lang.reflect.Field vf = field(o.getClass(), valF), nf = field(o.getClass(), "next");
+                    StringBuilder sb = new StringBuilder("[");
+                    Object c = o; int guard = 0;
+                    while (c != null && guard++ < 1000) { if (guard > 1) sb.append(","); sb.append(str(vf.get(c))); c = nf.get(c); }
+                    if (c != null) sb.append(",...(cycle?)");
+                    return sb.append("]").toString();
+                  }
+                  static String treeStr(Object o, String valF) throws ReflectiveOperationException {
+                    Class<?> k = o.getClass();
+                    java.lang.reflect.Field vf = field(k, valF), lf = field(k, "left"), rf = field(k, "right");
+                    List<String> out = new ArrayList<>();
+                    List<Object> level = new ArrayList<>(); level.add(o);
+                    int guard = 0;
+                    while (!level.isEmpty() && guard++ < 64) {
+                      List<Object> next = new ArrayList<>();
+                      for (Object t : level) {
+                        if (t == null) { out.add("null"); continue; }
+                        out.add(str(vf.get(t))); next.add(lf.get(t)); next.add(rf.get(t));
+                      }
+                      level = next;
+                      if (level.stream().allMatch(Objects::isNull)) break;
+                    }
+                    while (!out.isEmpty() && out.get(out.size() - 1).equals("null")) out.remove(out.size() - 1);
+                    return "[" + String.join(",", out) + "]";
+                  }
+                  static int depth;
+                  /** A user object without its own toString: Pair{key=1, val=9}. */
+                  static String objStr(Object o) {
+                    try {
+                      if (o.getClass().getMethod("toString").getDeclaringClass() != Object.class) return String.valueOf(o);
+                    } catch (NoSuchMethodException e) { /* not reached */ }
+                    if (depth > 2) return o.getClass().getSimpleName() + "{…}";
+                    depth++;
+                    try {
+                      StringJoiner j = new StringJoiner(", ", o.getClass().getSimpleName() + "{", "}");
+                      for (java.lang.reflect.Field f : o.getClass().getDeclaredFields()) {
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.isSynthetic()) continue;
+                        f.setAccessible(true);
+                        Object x = f.get(o);
+                        j.add(f.getName() + "=" + (x == o ? "this" : str(x)));
+                      }
+                      return j.toString();
+                    } catch (ReflectiveOperationException | RuntimeException e) {
+                      return String.valueOf(o);
+                    } finally {
+                      depth--;
+                    }
+                  }
+                  static Class<?> box(Class<?> c) {
+                    if (!c.isPrimitive()) return c;
+                    if (c == int.class) return Integer.class;
+                    if (c == long.class) return Long.class;
+                    if (c == double.class) return Double.class;
+                    if (c == float.class) return Float.class;
+                    if (c == char.class) return Character.class;
+                    if (c == boolean.class) return Boolean.class;
+                    if (c == short.class) return Short.class;
+                    if (c == byte.class) return Byte.class;
+                    return Void.class;
+                  }
+                  static Object zero(Class<?> c) {
+                    if (!c.isPrimitive()) return null;
+                    if (c == boolean.class) return false;
+                    if (c == char.class) return '\0';
+                    if (c == long.class) return 0L;
+                    if (c == double.class) return 0d;
+                    if (c == float.class) return 0f;
+                    if (c == short.class) return (short) 0;
+                    if (c == byte.class) return (byte) 0;
+                    return 0;
+                  }
+                  /** One node: a constructor taking the value if there is one, else the shortest one; then sets the value field. */
+                  static <T> T make(Class<T> c, String valF, Object v) throws ReflectiveOperationException {
+                    java.lang.reflect.Field vf = field(c, valF);
+                    java.lang.reflect.Constructor<?> k = null;
+                    for (java.lang.reflect.Constructor<?> x : c.getDeclaredConstructors()) {
+                      Class<?>[] p = x.getParameterTypes();
+                      if (p.length == 1 && box(p[0]).isInstance(v)) { k = x; break; }
+                    }
+                    Object o;
+                    if (k != null) {
+                      k.setAccessible(true);
+                      o = k.newInstance(v);
+                    } else {
+                      for (java.lang.reflect.Constructor<?> x : c.getDeclaredConstructors())
+                        if (k == null || x.getParameterCount() < k.getParameterCount()) k = x;
+                      k.setAccessible(true);
+                      Class<?>[] p = k.getParameterTypes();
+                      Object[] a = new Object[p.length];
+                      boolean used = false;
+                      for (int i = 0; i < p.length; i++) {
+                        if (!used && v != null && box(p[i]).isInstance(v)) { a[i] = v; used = true; } else a[i] = zero(p[i]);
+                      }
+                      o = k.newInstance(a);
+                    }
+                    vf.set(o, v);
+                    return c.cast(o);
+                  }
+                  static RuntimeException cantBuild(Class<?> c, Throwable e) {
+                    Throwable t = e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null ? e.getCause() : e;
+                    return new IllegalStateException("couldn't build the " + c.getSimpleName() + " input: " + t, t);
+                  }
+                  public static <T> T buildList(Class<T> c, String valF, String prevF, Object[] vals) {
+                    try {
+                      java.lang.reflect.Field nf = field(c, "next"), pf = prevF == null ? null : field(c, prevF);
+                      T head = null, tail = null;
+                      for (Object v : vals) {
+                        T n = make(c, valF, v);
+                        if (head == null) head = n;
+                        else { nf.set(tail, n); if (pf != null) pf.set(n, tail); }
+                        tail = n;
+                      }
+                      return head;
+                    } catch (ReflectiveOperationException e) { throw cantBuild(c, e); }
+                  }
+                  public static <T> T buildTree(Class<T> c, String valF, Object[] a) {
+                    try {
+                      if (a.length == 0 || a[0] == null) return null;
+                      java.lang.reflect.Field lf = field(c, "left"), rf = field(c, "right");
+                      T root = make(c, valF, a[0]);
+                      Deque<Object> q = new ArrayDeque<>();
+                      q.add(root);
+                      int i = 1;
+                      while (!q.isEmpty() && i < a.length) {
+                        Object n = q.poll();
+                        if (i < a.length && a[i] != null) { Object x = make(c, valF, a[i]); lf.set(n, x); q.add(x); }
+                        i++;
+                        if (i < a.length && a[i] != null) { Object x = make(c, valF, a[i]); rf.set(n, x); q.add(x); }
+                        i++;
+                      }
+                      return root;
+                    } catch (ReflectiveOperationException e) { throw cantBuild(c, e); }
                   }
                 """);
         if (list) sb.append("""

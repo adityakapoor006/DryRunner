@@ -183,4 +183,59 @@ class Solution {
 }
 `,
   },
+  {
+    name: "Next Right Pointers (your own Node class)",
+    input: "root = [1,2,3,4,5,6,7]",
+    code: `// Your own helper class: DryRunner sees left/right fields and builds the tree from [..]
+class Node {
+    public int val;
+    public Node left;
+    public Node right;
+    public Node next;
+
+    public Node() {}
+    public Node(int _val) { val = _val; }
+}
+
+class Solution {
+    public Node connect(Node root) {
+        Node level = root;
+        while (level != null && level.left != null) {
+            for (Node cur = level; cur != null; cur = cur.next) {
+                cur.left.next = cur.right;
+                if (cur.next != null) cur.right.next = cur.next.left;
+            }
+            level = level.left;
+        }
+        return root;
+    }
+}
+`,
+  },
+  {
+    name: "Merge Intervals (inputs written as Java)",
+    input: "intervals = [new Interval(1, 3), new Interval(2, 6), new Interval(8, 10)]",
+    code: `// Any input value starting with \`new\` is passed through as Java.
+class Interval {
+    int start, end;
+    Interval(int start, int end) { this.start = start; this.end = end; }
+}
+
+class Solution {
+    public List<Interval> merge(List<Interval> intervals) {
+        intervals.sort((a, b) -> a.start - b.start);
+        List<Interval> out = new ArrayList<>();
+        for (Interval in : intervals) {
+            Interval last = out.isEmpty() ? null : out.get(out.size() - 1);
+            if (last != null && in.start <= last.end) {
+                last.end = Math.max(last.end, in.end);
+            } else {
+                out.add(new Interval(in.start, in.end));
+            }
+        }
+        return out;
+    }
+}
+`,
+  },
 ];

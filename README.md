@@ -22,6 +22,14 @@ This opens http://localhost:7070. Use `PORT=8080 ./run.sh` for another port and 
   (`int[][]`, `char[][]` from `[["1","0"]]`), `List<…>` / `Set<…>`, `ListNode` (`[1,2,3]`) and
   `TreeNode` (level order, `[3,9,20,null,null,15,7]`). `ListNode`/`TreeNode` are provided if you
   don't define them.
+- Your own helper classes: write them in the editor next to `Solution` (top level or `static`
+  inside it) and use them freely.
+  - A class with a `next` field of its own type is built from `[1,2,3]` as a chain (a `prev` field
+    is filled in too). One with `left`/`right` fields is built from level order, like `TreeNode`.
+    The value goes in `val`, or `value`/`data`/`key`/..., or the first number or string field.
+  - Anything else can be written as Java: an input value starting with `new` is passed through,
+    e.g. `p = new Pair(3, 4)` or `intervals = [new Interval(1, 3), new Interval(2, 6)]`.
+  - Returned objects without a `toString()` print their fields, e.g. `Pair{a=2, b=1}`.
 - Keys: `⌘/Ctrl+Enter` executes, `←`/`→` step, `Space` plays or pauses, `Home`/`End` jump.
   Click a call-stack frame to inspect a caller's variables.
 - Each step means **"about to run this line"**: the state shown is what that line will act on.
