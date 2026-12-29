@@ -31,7 +31,15 @@
 
     <section class="right">
       <div class="panel viz-panel">
-        <div class="panel-title"><span id="stepTitle">Visualization</span></div>
+        <div class="panel-title viz-title">
+          <span id="stepTitle">Visualization</span>
+          <div class="spacer"></div>
+          <select id="loopSel" class="loop-sel hidden" title="Which loop to split into iterations"></select>
+          <div class="seg" role="tablist">
+            <button id="viewStep" class="on" title="One step at a time">Step</button>
+            <button id="viewIter" title="One card per loop iteration">Iterations</button>
+          </div>
+        </div>
         <div id="viz" class="viz">
           <div class="empty">Press <b>Execute</b> to dry-run your code step by step.</div>
         </div>
@@ -68,6 +76,7 @@
   <script src="samples.js"></script>
   <script src="editor.js"></script>
   <script src="viz.js"></script>
+  <script src="iter.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

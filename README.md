@@ -32,6 +32,11 @@ This opens http://localhost:7070. Use `PORT=8080 ./run.sh` for another port and 
   - Returned objects without a `toString()` print their fields, e.g. `Pair{a=2, b=1}`.
 - Keys: `⌘/Ctrl+Enter` executes, `←`/`→` step, `Space` plays or pauses, `Home`/`End` jump.
   Click a call-stack frame to inspect a caller's variables.
+- **Iterations** (button above the visualization): one card per pass of a loop, showing the
+  variables and data structures at the end of that pass, with what changed in the pass highlighted.
+  Variables declared inside the loop body (in italics) keep their last value from the pass. With
+  several loops, pick one from the dropdown; for nested loops the inner one gives a card per inner
+  pass. Click a card to open that step. Loops written on a single line can't be split.
 - Each step means **"about to run this line"**: the state shown is what that line will act on.
 - Up to 3,000 steps are recorded. After that the program runs to completion untraced, and a likely
   infinite loop is stopped.

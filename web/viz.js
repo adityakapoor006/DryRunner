@@ -373,22 +373,29 @@
 
   // ---------------------------------------------------------------- main render
 
-  function render(container, trace, idx, sel) {
+  function render(container, trace, idx, sel, opts) {
+    container.innerHTML = snapshot(trace, idx, sel, opts);
+  }
+
+  /** HTML for one step. opts.base: step index to diff against (default: the previous step); opts.bare: no banners. */
+  function snapshot(trace, idx, sel, opts = {}) {
     const step = trace.steps[idx];
-    const prev = idx > 0 ? trace.steps[idx - 1] : null;
+    const baseIdx = opts.base !== undefined ? opts.base : idx - 1;
+    const prev = baseIdx >= 0 && baseIdx !== idx ? trace.steps[baseIdx] : null;
     const frame = step.frames[sel] || step.frames[0];
-    if (!frame) { container.innerHTML = `<div class="empty">No user frame at this step.</div>`; return; }
+    if (!frame) return `<div class="empty">No user frame at this step.</div>`;
     const heap = step.heap, prevHeap = prev ? prev.heap : {};
     const pframe = matchFrame(prev, step, Math.min(sel, step.frames.length - 1));
     const vars = collectVars(step, frame);
+    for (const x of opts.extraVars || []) if (!vars.some((v) => v.name === x.name)) vars.push({ ...x, scoped: true });
     const pvars = new Map();
     if (pframe) for (const pv of collectVars(prev, pframe)) pvars.set(pv.name, pv.v);
 
     let html = "";
 
     // banners
-    const last = idx === trace.steps.length - 1;
-    if (step.kind === "return") {
+    const last = !opts.bare && idx === trace.steps.length - 1;
+    if (step.kind === "return" && !opts.bare) {
       html += `<div class="banner ret">↩ <b>${esc(step.method)}</b> returns <code>${esc(fmt(step.ret, heap))}</code></div>`;
     }
     if (last && trace.error) {
@@ -409,7 +416,8 @@
         const before = pvars.get(s.name);
         const changed = pframe && (!before || fmtShallow(before) !== fmtShallow(s.v));
         const cls = s.v.k === "p" && s.v.t && s.v.t.toLowerCase() === "boolean" ? (s.v.v ? "bool-t" : "bool-f") : "";
-        html += `<div class="var ${changed ? "chg" : ""}"><span class="vn">${esc(s.name)}</span><span class="vv ${cls}">${esc(fmt(s.v, heap))}</span></div>`;
+        const tip = s.scoped ? ` title="Declared inside the loop body: its last value in this pass"` : "";
+        html += `<div class="var ${changed ? "chg" : ""} ${s.scoped ? "scoped" : ""}"${tip}><span class="vn">${esc(s.name)}</span><span class="vv ${cls}">${esc(fmt(s.v, heap))}</span></div>`;
       }
       html += `</div>`;
     }
@@ -468,8 +476,8 @@
 
     if (structs.length) html += `<div class="section-label">Data structures</div><div class="structs">${structs.join("")}</div>`;
     if (!scalars.length && !structs.length) html += `<div class="empty small">No variables in scope yet.</div>`;
-    container.innerHTML = html;
+    return html;
   }
 
-  window.Viz = { render, fmt };
+  window.Viz = { render, snapshot, fmt };
 })();

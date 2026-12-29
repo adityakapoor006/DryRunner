@@ -2,7 +2,8 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const STORE = "dryrunner.v1";
-  const state = { trace: null, idx: 0, sel: 0, timer: null, ranCode: null };
+  const state = { trace: null, idx: 0, sel: 0, timer: null, ranCode: null,
+    view: "step", loops: [], loop: 0, iters: [], iterShown: 100 };
 
   const editor = new CodeEditor($("editor"), {
     onChange: () => { save(); markStale(); },
@@ -61,6 +62,8 @@
     $("stack").innerHTML = "";
     $("console").textContent = "";
     $("stepTitle").textContent = "Visualization";
+    state.loops = []; state.iters = [];
+    $("loopSel").classList.add("hidden");
     updateTransport();
     markStale();
   }
@@ -107,6 +110,7 @@
       renderConsole();
       return;
     }
+    setupLoops(code);
     const extra = res.truncated ? ` · first ${res.maxSteps}` : "";
     setStatus(`${res.steps.length} steps · ${res.ms} ms${extra}`, res.error ? "err" : "ok");
     show(0);
@@ -129,7 +133,8 @@
     editor.setErrors(isErr ? [t.error.line] : []);
     editor.setCurrentLine(isErr ? t.error.line : step.line, isErr ? "error" : step.kind);
     editor.setSelectedLine(state.sel > 0 && frame ? frame.line : null);
-    Viz.render($("viz"), t, state.idx, state.sel);
+    if (state.view === "iter") renderIterations();
+    else Viz.render($("viz"), t, state.idx, state.sel);
     renderStack();
     renderConsole();
     $("stepTitle").innerHTML = step.kind === "return"
@@ -138,6 +143,86 @@
         (state.sel > 0 ? ` <span class="muted">· viewing caller <b>${escapeHtml(frame.method)}</b></span>` : "");
     updateTransport();
   }
+
+  // ------------------------------------------------------------ iterations view
+  function setupLoops(code) {
+    const t = state.trace;
+    const prevLine = state.loops[state.loop] && state.loops[state.loop].line;
+    state.loops = Iter.findLoops(code)
+      .map((l) => ({ ...l, iters: Iter.iterations(t, l) }))
+      .filter((l) => l.iters.length);
+    const keep = state.loops.findIndex((l) => l.line === prevLine);
+    state.loop = keep >= 0 ? keep : 0;
+    state.iterShown = 100;
+    const sel = $("loopSel");
+    sel.innerHTML = state.loops.map((l, i) =>
+      `<option value="${i}">Line ${l.line}: ${escapeHtml(l.label)} (${l.iters.length}×)</option>`).join("");
+    sel.value = String(state.loop);
+    sel.classList.toggle("hidden", state.view !== "iter" || state.loops.length < 2);
+  }
+
+  function setView(v) {
+    state.view = v;
+    $("viewStep").classList.toggle("on", v === "step");
+    $("viewIter").classList.toggle("on", v === "iter");
+    $("loopSel").classList.toggle("hidden", v !== "iter" || state.loops.length < 2);
+    if (state.trace && state.trace.steps.length) renderAll();
+  }
+
+  function renderIterations() {
+    const t = state.trace, viz = $("viz");
+    const loop = state.loops[state.loop];
+    if (!loop) {
+      viz.innerHTML = `<div class="empty">No loop ran in this trace, so there are no iterations to show.</div>`;
+      return;
+    }
+    const cur = loop.iters.findIndex((it) => state.idx >= it.start && state.idx < it.end);
+    const n = Math.min(loop.iters.length, state.iterShown);
+    let html = `<div class="iter-head">${loop.iters.length} iteration${loop.iters.length === 1 ? "" : "s"} of ` +
+      `<code>${escapeHtml(loop.label)}</code> · values at the end of each pass, changes highlighted · click a card to open that step</div>`;
+    for (let k = 0; k < n; k++) {
+      const it = loop.iters[k];
+      html += `<div class="iter-card ${k === cur ? "cur" : ""}" data-k="${k}">
+        <div class="iter-title"><b>Iteration ${k + 1}</b><span class="muted">steps ${it.start + 1}–${it.end + 1}</span></div>
+        ${Viz.snapshot(t, it.end, 0, { base: it.start, bare: true, extraVars: bodyLocals(t, it) })}</div>`;
+    }
+    if (loop.iters.length > n) html += `<button id="iterMore" class="btn iter-more">Show ${Math.min(100, loop.iters.length - n)} more</button>`;
+    const keepScroll = viz.dataset.loop === String(state.loop) ? viz.scrollTop : 0;
+    viz.innerHTML = html;
+    viz.dataset.loop = String(state.loop);
+    viz.scrollTop = keepScroll;
+    const c = viz.querySelector(".iter-card.cur");
+    if (c && state.timer) c.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Locals declared inside the loop body are gone once the pass ends; keep their last value from inside the pass. */
+  function bodyLocals(t, it) {
+    const endStep = t.steps[it.end], depth = t.steps[it.start].framesTotal;
+    let j = it.end - 1;
+    while (j > it.start && t.steps[j].framesTotal !== depth) j--;
+    if (j <= it.start || !endStep.frames.length) return [];
+    const have = new Set(endStep.frames[0].vars.map((v) => v.n));
+    return t.steps[j].frames[0].vars
+      .filter((v) => !have.has(v.n) && v.v && (v.v.k !== "r" || endStep.heap[v.v.id]))
+      .map((v) => ({ name: v.n, v: v.v }));
+  }
+
+  $("viz").addEventListener("click", (e) => {
+    if (state.view !== "iter" || !state.trace) return;
+    if (e.target.id === "iterMore") { state.iterShown += 100; renderIterations(); return; }
+    const card = e.target.closest(".iter-card");
+    if (!card) return;
+    const it = state.loops[state.loop].iters[+card.dataset.k];
+    stop();
+    setView("step");
+    show(it.end);
+  });
+  $("viewStep").addEventListener("click", (e) => { e.currentTarget.blur(); setView("step"); });
+  $("viewIter").addEventListener("click", (e) => { e.currentTarget.blur(); setView("iter"); });
+  $("loopSel").addEventListener("change", (e) => {
+    state.loop = +e.target.value; state.iterShown = 100; e.target.blur();
+    $("viz").dataset.loop = ""; renderAll();
+  });
 
   function renderStack() {
     const t = state.trace, step = t.steps[state.idx];

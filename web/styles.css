@@ -296,3 +296,22 @@ svg.tree text.tlabel { font-size: 10px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #262b38; border-radius: 6px; border: 2px solid var(--panel); }
 ::-webkit-scrollbar-corner { background: transparent; }
+
+/* ---------- iterations view */
+.viz-title { display: flex; align-items: center; gap: 8px; }
+.viz-title .spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { background: transparent; color: var(--muted); border: 0; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--accent, #7aa2f7); color: #111; font-weight: 600; }
+.loop-sel { max-width: 320px; font-size: 12px; background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+.loop-sel.hidden { display: none; }
+.iter-head { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+.iter-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px 12px; margin-bottom: 12px; cursor: pointer; }
+.iter-card:hover { border-color: var(--muted); }
+.iter-card.cur { border-color: var(--accent, #7aa2f7); box-shadow: 0 0 0 1px var(--accent, #7aa2f7) inset; }
+.iter-title { display: flex; gap: 10px; align-items: baseline; margin-bottom: 4px; font-size: 13px; }
+.iter-title .muted { font-size: 11px; }
+.iter-card .section-label:first-of-type { margin-top: 4px; }
+.iter-more { display: block; margin: 0 auto; }
+.var.scoped .vn { font-style: italic; }
